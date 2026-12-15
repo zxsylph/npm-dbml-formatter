@@ -14,7 +14,7 @@
   "author": "",
   "license": "ISC",
   "bin": {
-    "dbml-formatter": "./bin/dbml-formatter"
+    "dbml-formatter": "bin/dbml-formatter"
   },
   "dependencies": {
     "@types/node": "^25.0.8",
