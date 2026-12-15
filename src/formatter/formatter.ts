@@ -29,25 +29,10 @@ export function format(input: string, options: FormatterOptions = {}): string {
         // --- Lookahead to detect start of Table block ---
         if (token.type === TokenType.Symbol && token.value === '{') {
              // Identify if this is a Table block
-             let isTable = false;
-             let backIndex = i - 1;
-             while(backIndex >= 0 && (rawTokens[backIndex].type === TokenType.Whitespace || rawTokens[backIndex].type === TokenType.Comment)) {
-                 backIndex--;
-             }
-             // Determine block keyword (heuristic search back)
-             let searchIndex = backIndex;
-             while (searchIndex >= 0) {
-                 const t = rawTokens[searchIndex];
-                 if (t.type === TokenType.Symbol && (t.value === '}' || t.value === '{')) break;
-                 if (t.type === TokenType.Word) {
-                     // Check case-insensitive
-                     if (t.value.toLowerCase().startsWith('table')) {
-                         isTable = true;
-                         break;
-                     }
-                 }
-                 searchIndex--;
-             }
+             const keyword = findBlockKeyword(rawTokens, i);
+             const isTable = keyword.startsWith('table');
+             // TableGroup shares the Table layout, but its lines are table names, not fields
+             const hasFields = isTable && keyword !== 'tablegroup';
 
              if (isTable) {
                  // BUFFER MODE
@@ -244,12 +229,13 @@ export function format(input: string, options: FormatterOptions = {}): string {
                              }
                              // Range [i, j) is a content block to sort
                              const block = otherLinesGroups.slice(i, j);
-                             // Sort block
-                             block.sort((a, b) => {
-                                 const getFirstWord = (toks: Token[]) => {
-                                     const t = toks.find(x => x.type === TokenType.Word || x.type === TokenType.String);
-                                     return t ? t.value.replace(/^"|"$/g, '').toLowerCase() : '';
-                                 };
+                             // Sort block. Partials keep their position: when two of them define
+                             // the same column the last one wins, so their order has meaning.
+                             const getFirstWord = (toks: Token[]) => {
+                                 const t = toks.find(x => x.type === TokenType.Word || x.type === TokenType.String);
+                                 return t ? t.value.replace(/^"|"$/g, '').toLowerCase() : '';
+                             };
+                             const sorted = block.filter(line => !isPartialInjection(line)).sort((a, b) => {
                                  const wa = getFirstWord(a);
                                  const wb = getFirstWord(b);
                                  if (wa < wb) return -1;
@@ -259,7 +245,7 @@ export function format(input: string, options: FormatterOptions = {}): string {
                              
                              // Put back
                              for(let k=0; k<block.length; k++) {
-                                 otherLinesGroups[i+k] = block[k];
+                                 if (!isPartialInjection(block[k])) otherLinesGroups[i+k] = sorted.shift()!;
                              }
                              
                              i = j;
@@ -283,6 +269,7 @@ export function format(input: string, options: FormatterOptions = {}): string {
                          if (lineTokens[idx].type === TokenType.Symbol && lineTokens[idx].value === '[') openBracketIdx = idx;
                          if (lineTokens[idx].type === TokenType.Symbol && lineTokens[idx].value === ']') closeBracketIdx = idx;
                      }
+                     if (openBracketIdx !== -1 && isArraySuffix(lineTokens, openBracketIdx)) openBracketIdx = -1;
                      
                      if (openBracketIdx !== -1 && closeBracketIdx !== -1 && closeBracketIdx > openBracketIdx) {
                          // Extract tokens inside
@@ -341,7 +328,7 @@ export function format(input: string, options: FormatterOptions = {}): string {
                      if (isPartial) normalizePartialName(lineTokens);
 
                      let isField = false;
-                     if (!isPartial && meaningful.length >= 2) {
+                     if (hasFields && !isPartial && meaningful.length >= 2) {
                          const firstWord = meaningful[0].value.toLowerCase();
                          if (firstWord !== 'indexes' && firstWord !== 'note') {
                               // Check for braces in original lineTokens to avoid sub-blocks
@@ -360,6 +347,7 @@ export function format(input: string, options: FormatterOptions = {}): string {
                               if (lineTokens[idx].type === TokenType.Symbol && lineTokens[idx].value === '[') openBracketIdx = idx;
                               if (lineTokens[idx].type === TokenType.Symbol && lineTokens[idx].value === ']') closeBracketIdx = idx;
                           }
+                          if (openBracketIdx !== -1 && isArraySuffix(lineTokens, openBracketIdx)) openBracketIdx = -1;
                           
                           if (openBracketIdx !== -1 && closeBracketIdx !== -1 && closeBracketIdx > openBracketIdx) {
                               // Settings exist. Check if 'note' is present.
@@ -426,10 +414,14 @@ export function format(input: string, options: FormatterOptions = {}): string {
                               if ((nameTok.value.startsWith('"') && nameTok.value.endsWith('"')) ||
                                   (nameTok.value.startsWith("'") && nameTok.value.endsWith("'"))) {
                                   const unquoted = nameTok.value.slice(1, -1);
-                                  if (/^[a-zA-Z0-9_]+$/.test(unquoted)) {
+                                  // A name made only of digits is not valid without quotes
+                                  if (/^[a-zA-Z0-9_]+$/.test(unquoted) && !/^[0-9]+$/.test(unquoted)) {
                                       nameTok.value = unquoted;
                                       nameTok.type = TokenType.Word;
                                   }
+                              } else if (/^[0-9]+$/.test(nameTok.value)) {
+                                  nameTok.value = `"${nameTok.value}"`;
+                                  nameTok.type = TokenType.String;
                               }
                           }
                           
@@ -437,7 +429,7 @@ export function format(input: string, options: FormatterOptions = {}): string {
                           // Find Settings Start `[` if exists
                           let settingsIdx = -1;
                           for (let k = 0; k < lineTokens.length; k++) {
-                              if (lineTokens[k].type === TokenType.Symbol && lineTokens[k].value === '[') {
+                              if (lineTokens[k].type === TokenType.Symbol && lineTokens[k].value === '[' && !isArraySuffix(lineTokens, k)) {
                                   settingsIdx = k;
                                   break;
                               }
@@ -465,9 +457,12 @@ export function format(input: string, options: FormatterOptions = {}): string {
                           
                           if (typeStart !== -1 && typeEnd !== -1 && typeEnd > typeStart) {
                               const typeTokens = lineTokens.slice(typeStart, typeEnd);
-                              const formattedType = `"${formatDataType(typeTokens)}"`;
+                              // Quoting `schema.type` as one string would lose the link to the enum
+                              const schemaType = formatSchemaType(typeTokens);
+                              const formattedType = schemaType ?? `"${formatDataType(typeTokens)}"`;
                               const newTypeToken: Token = {
-                                  type: TokenType.String,
+                                  // Unknown tokens are printed verbatim
+                                  type: schemaType === null ? TokenType.String : TokenType.Unknown,
                                   value: formattedType,
                                   line: lineTokens[typeStart].line,
                                   column: lineTokens[typeStart].column
@@ -504,7 +499,7 @@ export function format(input: string, options: FormatterOptions = {}): string {
                      
                      for (const line of blockLines) {
                          // Partial injections have no name/type columns to align
-                         if (isPartialInjection(line)) continue;
+                         if (!hasFields || isPartialInjection(line)) continue;
 
                          // Find Name Token (First meaningful)
                          let nameIdx = -1;
@@ -793,6 +788,51 @@ export function format(input: string, options: FormatterOptions = {}): string {
 
 // ... helper functions ...
 
+const BLOCK_KEYWORDS = ['table', 'tablepartial', 'tablegroup', 'enum', 'ref', 'project', 'note'];
+
+// Returns the lowercased keyword that opens the block whose `{` is at braceIdx, or ''.
+// Only a word that starts a line (outside `[...]` settings) counts, so that names such as
+// `table_a` in `Ref: b.id > table_a.id` are not mistaken for a keyword.
+function findBlockKeyword(tokens: Token[], braceIdx: number): string {
+    let bracketDepth = 0;
+    for (let k = braceIdx - 1; k >= 0; k--) {
+        const t = tokens[k];
+        if (t.type === TokenType.Symbol) {
+            if (t.value === '{' || t.value === '}') return '';
+            if (t.value === ']') bracketDepth++;
+            if (t.value === '[') bracketDepth--;
+        }
+        if (t.type !== TokenType.Word || bracketDepth > 0) continue;
+
+        const word = t.value.toLowerCase();
+        if (!BLOCK_KEYWORDS.includes(word)) continue;
+
+        let p = k - 1;
+        while (p >= 0 && (tokens[p].type === TokenType.Comment ||
+            (tokens[p].type === TokenType.Whitespace && !tokens[p].value.includes('\n')))) p--;
+        if (p < 0 || tokens[p].type === TokenType.Whitespace || tokens[p].value === '}') return word;
+    }
+    return '';
+}
+
+// True when the `[` at openIdx belongs to an array type (`int[]`, `int[3]`) rather than settings.
+// The parser requires it to touch the type: `int []` is a field with empty settings.
+function isArraySuffix(line: Token[], openIdx: number): boolean {
+    const prev = line[openIdx - 1];
+    if (!prev || prev.type === TokenType.Whitespace || prev.type === TokenType.Comment) return false;
+    const inside = line[openIdx + 1];
+    if (inside && inside.value === ']') return true;
+    return inside !== undefined && /^[0-9]+$/.test(inside.value) && line[openIdx + 2]?.value === ']';
+}
+
+// Returns a schema-qualified type (`my.status`, `"my schema".status`) as written, or null if the
+// type is not schema-qualified.
+function formatSchemaType(tokens: Token[]): string | null {
+    const parts = tokens.filter(t => t.type !== TokenType.Whitespace && t.type !== TokenType.Comment);
+    if (parts.length < 3 || parts[1].type !== TokenType.Symbol || parts[1].value !== '.') return null;
+    return parts.map(t => t.value === ',' ? ', ' : t.value).join('');
+}
+
 // True for a table partial injection line: `~ PartialName`
 function isPartialInjection(line: Token[]): boolean {
     const first = line.find(t => t.type !== TokenType.Whitespace && t.type !== TokenType.Comment);
@@ -808,16 +848,12 @@ function normalizePartialName(line: Token[]): void {
     while (start < line.length && isGap(line[start])) start++;
     if (start >= line.length) return;
 
-    // The tokenizer splits non-ASCII names into one token per character; rejoin them.
-    let end = start + 1;
-    while (end < line.length && !isGap(line[end])) end++;
-    let name = line.slice(start, end).map(t => t.value).join('');
-
+    let name = line[start].value;
     const quoted = /^"([\p{L}\p{M}0-9_]+)"$/u.exec(name);
     if (quoted && !/^[0-9]+$/.test(quoted[1])) name = quoted[1];
 
     // Unknown tokens are printed verbatim; a Word such as `table` would be re-cased to `Table`.
-    line.splice(start, end - start, { ...line[start], type: TokenType.Unknown, value: name });
+    line[start] = { ...line[start], type: TokenType.Unknown, value: name };
 }
 
 function processTokens(
@@ -1023,7 +1059,7 @@ function formatDataType(tokens: Token[]): string {
             const lastChar = result[result.length - 1];
             let needsSpace = true;
             
-            if (t.type === TokenType.Symbol && (val === '(' || val === ')' || val === ',' || val === ']')) {
+            if (t.type === TokenType.Symbol && (val === '(' || val === ')' || val === ',' || val === '[' || val === ']')) {
                 needsSpace = false;
             }
             if (lastChar === '(' || lastChar === '[' || lastChar === '.') {

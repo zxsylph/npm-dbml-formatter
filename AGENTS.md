@@ -71,7 +71,7 @@ Several `repro_*.ts` scripts hard-code a path like `../sample.dbml` or `../test_
 
 Other block types (`Ref`, `Enum`, `TableGroup`, project-level `Note`) currently fall through the non-Table path — they are reformatted only superficially.
 
-The `Table` keyword check is **case-insensitive and prefix-based** (`t.value.toLowerCase().startsWith('table')`), so `TableGroup` and similar will be misidentified as a table — keep this in mind when touching the lookahead in `formatter.ts:42-49`.
+Block keywords are found by `findBlockKeyword()`: case-insensitive, and only a known keyword at the start of a line counts, so names such as `table_a` are not mistaken for one. `TableGroup` shares the buffer mode (note hoisting, sorting), but its lines are table names, so field quoting and alignment are skipped for it.
 
 ## Conventions to preserve when editing
 
@@ -83,10 +83,11 @@ The `Table` keyword check is **case-insensitive and prefix-based** (`t.value.toL
 
 ## Caveats / known gotchas
 
-- **Test coverage is narrow.** `npm test` covers table partials (`~ Base`) and basic type quoting only. The `src/test_*.ts` and `src/repro_*.ts` scripts are run by hand and have no pass/fail wiring. Other changes to `formatter.ts` still need to be eyeballed against `sample-dbml/`.
+- **Test coverage is narrow.** `npm test` covers table partials, quoting of names and types, block detection and color literals only. The `src/test_*.ts` and `src/repro_*.ts` scripts are run by hand and have no pass/fail wiring. Other changes to `formatter.ts` still need to be eyeballed against `sample-dbml/`.
 - **`repro_*.ts` paths are broken.** `repro_field_issue.ts` and `repro_issue.ts` read from `../test_folder/...` which is not in the repo. `repro_alignment.ts` and `test_formatter.ts`/`test_tokenizer.ts` read from `../sample.dbml` (also missing — the samples live in `sample-dbml/`).
 - **`--folder` writes in place with no backup.** Always run `--dry-run` first against unfamiliar input. There is no `.bak` or git-aware safety.
-- **Table-keyword detection is loose** (`startsWith('table')`). `TableGroup { ... }` will enter buffer mode as if it were a `Table`, which is probably wrong but is the current behavior — many real DBML files don't use `TableGroup`, so it has been a non-issue.
+- **Backtick expressions are not tokenized as a unit.** `` `now()` `` is printed as `` ` now () ` ``.
+- **Columns named `table` or `ref` are re-cased** to `Table` / `Ref` by the keyword normalization in `processTokens`.
 - **`@types/node` is a runtime dep, not a devDep.** Because the package ships TypeScript source and compiles at install/run via `ts-node`, the type packages have to be available on the consumer's machine, hence the dependency-list placement.
 
 ## Recent direction

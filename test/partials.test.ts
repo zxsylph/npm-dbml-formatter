@@ -1,34 +1,12 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { Parser } from '@dbml/core';
-import { format, FormatterOptions } from '../src/formatter/formatter';
+import { columns, formatStable } from './helpers';
 
 const BASE = 'TablePartial Base {\n  id "bigint" [pk, not null]\n}\n\n';
 const AUDIT = 'TablePartial Audit {\n  created_at timestamp\n}\n\n';
 
-// Parses with the real DBML parser and returns "column type" strings for one table.
-function columns(dbml: string, tableName: string): string[] {
-    try {
-        const db = new Parser().parse(dbml, 'dbmlv2');
-        const table = db.schemas[0].tables.find((t: any) => t.name === tableName);
-        assert.ok(table, `table ${tableName} not found`);
-        return table.fields.map((f: any) => `${f.name} ${f.type.type_name}`);
-    } catch (e: any) {
-        if (!e.diags) throw e;
-        const messages = e.diags.map((d: any) => `line ${d.location.start.line}: ${d.message}`);
-        throw new Error(`Invalid DBML: ${messages.join('; ')}\n${dbml}`);
-    }
-}
-
 function partialLines(dbml: string): string[] {
     return dbml.split('\n').filter(l => l.trim().startsWith('~'));
-}
-
-// Formats, checks that a second pass changes nothing, and returns the output.
-function formatStable(input: string, options: FormatterOptions = {}): string {
-    const once = format(input, options);
-    assert.equal(format(once, options), once, 'formatting twice must equal formatting once');
-    return once;
 }
 
 for (const injection of ['~ Base', '~Base', '~ "Base"', '~"Base"']) {
@@ -82,4 +60,14 @@ test('the example from the bug report formats to valid DBML', () => {
     const out = formatStable(`${BASE}Table guard {\n  ~ Base\n\n  firstname "varchar(255)" [not null]\n}\n\nTable leave {\n  guard_id "bigint" [Ref: > guard.id]\n}\n`);
     assert.deepEqual(columns(out, 'guard'), ['id bigint', 'firstname varchar(255)']);
     assert.deepEqual(columns(out, 'leave'), ['guard_id bigint']);
+});
+
+test('--order-field sorts fields but keeps the order of partials', () => {
+    // Both partials define `id`; the last one wins, so swapping them would change its type.
+    const partials = 'TablePartial B {\n  id int\n}\n\nTablePartial A {\n  id text\n}\n\n';
+    const input = `${partials}Table guard {\n  ~ B\n  ~ A\n  z int\n  y int\n}\n`;
+    const out = formatStable(input, { orderField: true });
+    assert.deepEqual(partialLines(out), ['  ~ B', '  ~ A']);
+    assert.deepEqual(columns(input, 'guard'), ['id text', 'z int', 'y int']);
+    assert.deepEqual(columns(out, 'guard'), ['id text', 'y int', 'z int']);
 });

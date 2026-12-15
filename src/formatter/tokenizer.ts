@@ -20,6 +20,7 @@ export function tokenize(input: string): Token[] {
     let current = 0;
     let line = 1;
     let column = 1;
+    const wordPattern = /[\p{L}\p{M}0-9_]+/uy;
 
     while (current < input.length) {
         let char = input[current];
@@ -197,19 +198,30 @@ export function tokenize(input: string): Token[] {
             continue;
         }
 
-        // Handle Words (Identifiers, Keywords, Numbers, etc.)
+        // Handle Color literals (#fff), including `# fff` after a colon, which older versions wrote
+        if (char === '#') {
+            let prevIdx = tokens.length - 1;
+            while (prevIdx >= 0 && tokens[prevIdx].type === TokenType.Whitespace) prevIdx--;
+            const prev = tokens[prevIdx];
+            const rest = input.slice(current, current + 64);
+            const color = /^#[0-9a-zA-Z]+/.exec(rest)
+                || (prev && prev.value === ':' ? /^#[ \t]+(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_])/.exec(rest) : null);
+            if (color) {
+                tokens.push({ type: TokenType.Word, value: color[0].replace(/\s+/g, ''), line, column });
+                current += color[0].length;
+                column += color[0].length;
+                continue;
+            }
+        }
+
+        // Handle Words (Identifiers, Keywords, Numbers, etc.), including non-ASCII letters
         // We accept mostly anything that isn't whitespace or special symbols
-        if (/[a-zA-Z0-9_]/.test(char)) {
-             let value = '';
-             const startLine = line;
-             const startColumn = column;
-             
-             while (current < input.length && /[a-zA-Z0-9_]/.test(input[current])) {
-                 value += input[current];
-                 current++;
-                 column++;
-             }
-             tokens.push({ type: TokenType.Word, value, line: startLine, column: startColumn });
+        wordPattern.lastIndex = current;
+        const word = wordPattern.exec(input);
+        if (word) {
+             tokens.push({ type: TokenType.Word, value: word[0], line, column });
+             current += word[0].length;
+             column += word[0].length;
              continue;
         }
 
