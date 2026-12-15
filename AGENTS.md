@@ -6,7 +6,7 @@ Notes for AI agents (and humans) working in this repo.
 
 `@zxsylph/dbml-formatter` — a small npm CLI that formats [DBML](https://dbml.dbdiagram.io/home/) schema files. It normalizes indentation, vertically aligns field types and `[...]` settings, hoists table-level notes to the top, optionally sorts fields, and can stub in empty `Note: ""` for tables/fields that lack one. Distributed via npm and run with `npx @zxsylph/dbml-formatter ...`.
 
-The formatter is **token-based**, not AST-based. It does not depend on `@dbml/core` for formatting (only the unused `experiment.ts` does); the real implementation tokenizes the input and rewrites whitespace around the original tokens. This is intentional — it preserves comments and unusual constructs the parser would drop.
+The formatter is **token-based**, not AST-based. It does not depend on `@dbml/core` for formatting (only the unused `experiment.ts` and the tests do; it is a devDependency); the real implementation tokenizes the input and rewrites whitespace around the original tokens. This is intentional — it preserves comments and unusual constructs the parser would drop.
 
 ## Repo layout
 
@@ -17,7 +17,8 @@ The formatter is **token-based**, not AST-based. It does not depend on `@dbml/co
 | `src/formatter/tokenizer.ts` | Hand-written tokenizer. Emits `Whitespace | Comment | String | Symbol | Word | Unknown` tokens with line/column. |
 | `src/formatter/formatter.ts` | The actual formatter. Walks tokens, buffers `Table { ... }` blocks, splits into logical lines, aligns columns, prints. ~1.4k lines. |
 | `src/experiment.ts`          | Throwaway: roundtrips a sample through `@dbml/core` `importer`/`exporter`. Not part of the CLI.           |
-| `src/test_*.ts`, `src/repro_*.ts` | Ad-hoc scripts run with `ts-node` for manual debugging. There is no test runner. |
+| `src/test_*.ts`, `src/repro_*.ts` | Ad-hoc scripts run with `ts-node` for manual debugging. Not run by `npm test`. |
+| `test/*.test.ts`             | Automated tests (`node:test` via `ts-node`). Formatted output is parsed with `@dbml/core` to catch invalid DBML. |
 | `sample-dbml/`               | Inputs used to eyeball formatter behavior (real-world-ish + intentionally messy variants).                |
 | `test-dbml/`                 | Empty scratch directory (gitignored contents) for trying `--folder` against.                              |
 | `tsconfig.json`              | `target: es2018`, `module: commonjs`, `strict: true`, `rootDir: ./src`, `outDir: ./dist`.                 |
@@ -38,9 +39,12 @@ Flags are positional-or-anywhere; `cli.ts` does `args.indexOf(...)` lookups. Sin
 
 ### Local development
 
-There are no `npm test` / `npm run build` scripts. To work on the formatter:
+There is no build script. To work on the formatter:
 
 ```bash
+# Run the automated tests
+npm test
+
 # Run the CLI from source
 ./bin/dbml-formatter sample-dbml/sample.dbml
 
@@ -79,7 +83,7 @@ The `Table` keyword check is **case-insensitive and prefix-based** (`t.value.toL
 
 ## Caveats / known gotchas
 
-- **No automated tests.** The `test` script in `package.json` is the npm default `echo "Error: no test specified" && exit 1`. The `test_*.ts` and `repro_*.ts` scripts are run by hand and print to stdout — there is no pass/fail wiring. Changes to `formatter.ts` need to be eyeballed against `sample-dbml/`.
+- **Test coverage is narrow.** `npm test` covers table partials (`~ Base`) and basic type quoting only. The `src/test_*.ts` and `src/repro_*.ts` scripts are run by hand and have no pass/fail wiring. Other changes to `formatter.ts` still need to be eyeballed against `sample-dbml/`.
 - **`repro_*.ts` paths are broken.** `repro_field_issue.ts` and `repro_issue.ts` read from `../test_folder/...` which is not in the repo. `repro_alignment.ts` and `test_formatter.ts`/`test_tokenizer.ts` read from `../sample.dbml` (also missing — the samples live in `sample-dbml/`).
 - **`--folder` writes in place with no backup.** Always run `--dry-run` first against unfamiliar input. There is no `.bak` or git-aware safety.
 - **Table-keyword detection is loose** (`startsWith('table')`). `TableGroup { ... }` will enter buffer mode as if it were a `Table`, which is probably wrong but is the current behavior — many real DBML files don't use `TableGroup`, so it has been a non-issue.
@@ -87,6 +91,6 @@ The `Table` keyword check is **case-insensitive and prefix-based** (`t.value.toL
 
 ## Recent direction
 
-Recent commits (`git log`) show iteration on alignment correctness and on data-type quoting (`refactor: improve field type formatting by unquoting identifiers and quoting data types`, `feat: broaden table keyword recognition`, `style: Ensure an empty line after block closing braces`). When changing alignment or quoting behavior, run the existing `sample-dbml/*.dbml` files through and diff visually — that's the only regression net.
+Recent commits (`git log`) show iteration on alignment correctness and on data-type quoting (`refactor: improve field type formatting by unquoting identifiers and quoting data types`, `feat: broaden table keyword recognition`, `style: Ensure an empty line after block closing braces`). When changing alignment or quoting behavior, run the existing `sample-dbml/*.dbml` files through and diff visually — `npm test` covers only part of this.
 
 <!-- last-updated: 2026-06-10T13:26:47+07:00 commit: 510bf08 -->

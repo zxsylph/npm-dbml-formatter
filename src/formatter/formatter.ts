@@ -336,8 +336,12 @@ export function format(input: string, options: FormatterOptions = {}): string {
                      // It should NOT be 'indexes'.
                      // It should NOT contain '{' (which would imply a block start like indexes { )
                      
+                     // `~ Partial` is an injection, not a "name type" pair: never treat it as a field.
+                     const isPartial = isPartialInjection(lineTokens);
+                     if (isPartial) normalizePartialName(lineTokens);
+
                      let isField = false;
-                     if (meaningful.length >= 2) {
+                     if (!isPartial && meaningful.length >= 2) {
                          const firstWord = meaningful[0].value.toLowerCase();
                          if (firstWord !== 'indexes' && firstWord !== 'note') {
                               // Check for braces in original lineTokens to avoid sub-blocks
@@ -499,6 +503,9 @@ export function format(input: string, options: FormatterOptions = {}): string {
                      const rows: RowInfo[] = [];
                      
                      for (const line of blockLines) {
+                         // Partial injections have no name/type columns to align
+                         if (isPartialInjection(line)) continue;
+
                          // Find Name Token (First meaningful)
                          let nameIdx = -1;
                          for(let k=0; k<line.length; k++) {
@@ -785,6 +792,33 @@ export function format(input: string, options: FormatterOptions = {}): string {
 }
 
 // ... helper functions ...
+
+// True for a table partial injection line: `~ PartialName`
+function isPartialInjection(line: Token[]): boolean {
+    const first = line.find(t => t.type !== TokenType.Whitespace && t.type !== TokenType.Comment);
+    return first !== undefined && first.value === '~';
+}
+
+// DBML only accepts a bare identifier after `~`, so unquote the name when it is a valid one
+// (letters, digits and underscores, but not digits only). Other quoted names are left alone.
+function normalizePartialName(line: Token[]): void {
+    const isGap = (t: Token) => t.type === TokenType.Whitespace || t.type === TokenType.Comment;
+
+    let start = line.findIndex(t => t.value === '~') + 1;
+    while (start < line.length && isGap(line[start])) start++;
+    if (start >= line.length) return;
+
+    // The tokenizer splits non-ASCII names into one token per character; rejoin them.
+    let end = start + 1;
+    while (end < line.length && !isGap(line[end])) end++;
+    let name = line.slice(start, end).map(t => t.value).join('');
+
+    const quoted = /^"([\p{L}\p{M}0-9_]+)"$/u.exec(name);
+    if (quoted && !/^[0-9]+$/.test(quoted[1])) name = quoted[1];
+
+    // Unknown tokens are printed verbatim; a Word such as `table` would be re-cased to `Table`.
+    line.splice(start, end - start, { ...line[start], type: TokenType.Unknown, value: name });
+}
 
 function processTokens(
     tokens: Token[], 
