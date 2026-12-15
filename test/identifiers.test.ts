@@ -76,3 +76,38 @@ test('color literals are kept whole, and damaged ones are repaired', () => {
         assert.equal(table(out, 'g').headerColor, expected);
     }
 });
+
+test('names that match a keyword keep their case', () => {
+    const input = 'Enum ref {\n  table\n  ref\n}\n\nTable table {\n  table int [pk]\n  ref ref\n  "note" text\n}\n\nTable ref {\n  id int\n  ref int\n\n  indexes {\n    ref\n    (id, ref) [unique]\n  }\n}\n\nRef: ref.ref > table.table\n\nTableGroup g {\n  table\n  ref\n}\n';
+    const out = formatStable(input);
+    assert.deepEqual(columns(out, 'table'), ['table int', 'ref ref', 'note text']);
+    assert.deepEqual(columns(out, 'ref'), ['id int', 'ref int']);
+    const schema = parse(out).schemas[0];
+    assert.deepEqual(schema.enums[0].values.map((v: any) => v.name), ['table', 'ref']);
+    assert.equal(schema.refs.length, 1);
+    assert.doesNotMatch(out, /Table Table|Table Ref|^ +(Table|Ref)/m);
+
+    const refBlock = formatStable('Table table {\n  ref int\n}\n\nTable b {\n  ref int\n}\n\nRef {\n  table.ref > b.ref\n}\n');
+    assert.match(refBlock, /^  table\.ref > b\.ref$/m);
+    assert.equal(parse(refBlock).schemas[0].refs.length, 1);
+});
+
+test('real keywords are still normalized', () => {
+    const out = formatStable('table a {\n  note: "x"\n  id int [pk]\n}\n\n/* c */ TABLE b {\n  id int [ref: > a.id]\n  a_id int\n}\n\nref: b.a_id > a.id\n');
+    assert.match(out, /^Table a/m);
+    assert.match(out, /^  Note: "x"/m);
+    assert.match(out, /Table b/);
+    assert.match(out, /\[Ref: > a\.id\]/);
+    assert.match(out, /^Ref: b\.a_id > a\.id$/m);
+    assert.equal(parse(out).schemas[0].refs.length, 2);
+});
+
+test('backtick expressions are kept verbatim', () => {
+    const expressions = ['`now()`', "`nextval('a_seq'::regclass)`", '`x[1] + {2}, 3 // y`'];
+    const fields = expressions.map((e, n) => `  c${n} int [not null, default: ${e}]`).join('\n');
+    for (const options of [{}, { addNote: true, orderField: true }]) {
+        const out = formatStable(`Table g {\n${fields}\n\n  indexes {\n    \`lower(c0)\` [name: "x"]\n    (\`c1*2\`, c2)\n  }\n}\n`, options);
+        for (const e of [...expressions, '`lower(c0)`', '`c1*2`']) assert.ok(out.includes(e), `${e} missing in:\n${out}`);
+        assert.deepEqual(table(out, 'g').fields.map((f: any) => f.dbdefault.value), expressions.map(e => e.slice(1, -1)));
+    }
+});

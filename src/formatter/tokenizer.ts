@@ -190,6 +190,20 @@ export function tokenize(input: string): Token[] {
         }
 
 
+        // Backtick expression: keep it verbatim as one token
+        if (char === '`') {
+            const end = input.indexOf('`', current + 1);
+            if (end !== -1) {
+                const value = input.slice(current, end + 1);
+                tokens.push({ type: TokenType.String, value, line, column });
+                const lines = value.split('\n');
+                line += lines.length - 1;
+                column = lines.length > 1 ? lines[lines.length - 1].length + 1 : column + value.length;
+                current = end + 1;
+                continue;
+            }
+        }
+
         // Handle Symbols
         if (/[\{\}\[\]\(\),:>.\-<\\]/.test(char)) {
             tokens.push({ type: TokenType.Symbol, value: char, line, column });

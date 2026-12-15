@@ -737,14 +737,18 @@ export function format(input: string, options: FormatterOptions = {}): string {
         switch (token.type) {
             case TokenType.Word:
                 // Global Keyword PascalCase
-                // table -> Table
-                if (token.value.toLowerCase() === 'table') {
-                    token.value = 'Table';
-                }
-                
-                // ref -> Ref
-                if (token.value.toLowerCase() === 'ref') {
-                    token.value = 'Ref';
+                // `table` and `ref` are keywords only at the start of a top-level statement;
+                // anywhere else they are names (of tables, columns, enum values...)
+                if (indentLevel === 0 && startsLine(rawTokens, i)) {
+                    // table -> Table
+                    if (token.value.toLowerCase() === 'table') {
+                        token.value = 'Table';
+                    }
+                    
+                    // ref -> Ref
+                    if (token.value.toLowerCase() === 'ref') {
+                        token.value = 'Ref';
+                    }
                 }
                 
                 // note -> Note (if followed by colon?)
@@ -807,12 +811,17 @@ function findBlockKeyword(tokens: Token[], braceIdx: number): string {
         const word = t.value.toLowerCase();
         if (!BLOCK_KEYWORDS.includes(word)) continue;
 
-        let p = k - 1;
-        while (p >= 0 && (tokens[p].type === TokenType.Comment ||
-            (tokens[p].type === TokenType.Whitespace && !tokens[p].value.includes('\n')))) p--;
-        if (p < 0 || tokens[p].type === TokenType.Whitespace || tokens[p].value === '}') return word;
+        if (startsLine(tokens, k)) return word;
     }
     return '';
+}
+
+// True if only spaces and comments precede the token on its line, or it directly follows a `}`.
+function startsLine(tokens: Token[], idx: number): boolean {
+    let p = idx - 1;
+    while (p >= 0 && (tokens[p].type === TokenType.Comment ||
+        (tokens[p].type === TokenType.Whitespace && !tokens[p].value.includes('\n')))) p--;
+    return p < 0 || tokens[p].type === TokenType.Whitespace || tokens[p].value === '}';
 }
 
 // True when the `[` at openIdx belongs to an array type (`int[]`, `int[3]`) rather than settings.
@@ -1004,16 +1013,16 @@ function processTokens(
              
              case TokenType.Word:
                    // Handle keyword PascalCase
-                   if (token.value.toLowerCase() === 'table') token.value = 'Table';
-                   if (token.value.toLowerCase() === 'ref') token.value = 'Ref';
-                   if (token.value.toLowerCase() === 'note') {
+                   // `ref` and `note` are keywords only before a colon; otherwise they are names
+                   const lower = token.value.toLowerCase();
+                   if (lower === 'ref' || lower === 'note') {
                         // Peek locally inside tokens list
                          let nextIdx = i + 1;
                          while(nextIdx < tokens.length && (tokens[nextIdx].type === TokenType.Whitespace || tokens[nextIdx].type === TokenType.Comment)) {
                              nextIdx++;
                          }
                          if (nextIdx < tokens.length && tokens[nextIdx].type === TokenType.Symbol && tokens[nextIdx].value === ':') {
-                             token.value = 'Note';
+                             token.value = lower === 'ref' ? 'Ref' : 'Note';
                          }
                    }
                    localOutput += token.value;
